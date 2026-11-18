@@ -39,7 +39,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import javax.inject.Inject;
@@ -48,9 +47,12 @@ import static io.repaint.rangeresolver.api.ArtifactType.DOCKER;
 import static io.repaint.rangeresolver.lang.RangeResolverProcessor.parseRangeResolver;
 import static io.repaint.rangeresolver.lang.RepositoryResolver.createRepositoryResolver;
 import static io.repaint.rangeresolver.lang.RepositoryWriter.writeRangeResolveSource;
+import static io.repaint.rangeresolver.mojo.ArtifactGroup.keyFor;
+import static io.repaint.rangeresolver.mojo.ArtifactGroup.parseOrThrow;
 import static io.repaint.rangeresolver.mojo.GlobSupport.convertGlobToRegex;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.stream.Collectors.toSet;
 
 @Mojo(name = "resolve-deps", defaultPhase = LifecyclePhase.INITIALIZE, inheritByDefault = false)
 public class RangeResolverMojo extends AbstractRangeResolverMojo {
@@ -284,8 +286,7 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
         Namespace ns = root.getNamespace();
         boolean changed = false;
         for (Element extension : root.getChildren(EXTENSION, ns)) {
-            String key = KEY_FORMAT.formatted(
-                    extension.getChildTextTrim(GROUP_ID, ns), extension.getChildTextTrim(ARTIFACT_ID, ns));
+            String key = keyFor(extension.getChildTextTrim(GROUP_ID, ns), extension.getChildTextTrim(ARTIFACT_ID, ns));
             Element version = extension.getChild(VERSION, ns);
             Resolved resolved = resolvedItems.get(key);
             if (version != null
@@ -306,7 +307,7 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
             String groupId = extension.getChildTextTrim(GROUP_ID, ns);
             String artifactId = extension.getChildTextTrim(ARTIFACT_ID, ns);
             if (groupId != null && artifactId != null) {
-                keys.add(KEY_FORMAT.formatted(groupId, artifactId));
+                keys.add(keyFor(groupId, artifactId));
             }
         }
         return keys;
@@ -335,7 +336,7 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
             String name = path.toFile().getName();
             return ("pom.xml".equals(name) || "tile.xml".equals(name)) && attr.isRegularFile();
         })) {
-            return stream.map(Path::toFile).collect(Collectors.toSet());
+            return stream.map(Path::toFile).collect(toSet());
         }
     }
 
@@ -344,7 +345,7 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
             String name = path.toFile().getName();
             return name.startsWith("Dockerfile") && !name.endsWith(".orig") && attr.isRegularFile();
         })) {
-            return stream.map(Path::toFile).collect(Collectors.toSet());
+            return stream.map(Path::toFile).collect(toSet());
         }
     }
 
@@ -376,7 +377,7 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
 
                     return keys.stream().distinct();
                 })
-                .collect(Collectors.toSet());
+                .collect(toSet());
 
         return r -> usedDependencyKeys.contains(r.key());
     }
@@ -407,13 +408,10 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
             String groupId = element.getChildTextTrim(GROUP_ID, NAMESPACE);
             String artifactId = element.getChildTextTrim(ARTIFACT_ID, NAMESPACE);
             if (groupId != null && artifactId != null) {
-                keys.add(KEY_FORMAT.formatted(groupId, artifactId));
+                keys.add(keyFor(groupId, artifactId));
             }
             if ("tile".equals(element.getName())) {
-                String[] parts = element.getTextTrim().split(":");
-                if (parts.length >= 2) {
-                    keys.add(KEY_FORMAT.formatted(parts[0], parts[1]));
-                }
+                keys.add(parseOrThrow(element.getTextTrim()).key());
             }
         }
         return keys;
@@ -450,10 +448,8 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
         if (config != null) {
             Xpp3Dom tiles = config.getChild("tiles");
             if (tiles != null) {
-                return List.of(tiles.getChildren()).map(tile -> {
-                    String[] parts = tile.getValue().split(":");
-                    return keyFor(parts[0], parts[1]);
-                });
+                return List.of(tiles.getChildren())
+                        .map(tile -> parseOrThrow(tile.getValue()).key());
             }
         }
 
@@ -461,8 +457,9 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
     }
 
     private Predicate<Resolved> buildProjectKeysPredicate() {
-        Set<String> reactorKeys =
-                mavenSession.getAllProjects().stream().map(this::key).collect(Collectors.toSet());
+        Set<String> reactorKeys = mavenSession.getAllProjects().stream()
+                .map(ArtifactGroup::keyFor)
+                .collect(toSet());
         return r -> reactorKeys.contains(r.key());
     }
 
@@ -529,7 +526,7 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
 
             Element parent = projectElem.getChild(PARENT, NAMESPACE);
             if (parent != null) {
-                Resolved resolved = resolvedItems.get(keyFor(parent));
+                Resolved resolved = resolvedItems.get(keyForElement(parent));
                 Element version = parent.getChild(VERSION, NAMESPACE);
                 if (resolved != null && version != null) {
                     version.setText(resolved.version());
@@ -605,7 +602,7 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
         Element plugins = build.getChild(PLUGINS, NAMESPACE);
         if (plugins != null) {
             for (Element plugin : plugins.getChildren()) {
-                String pluginKey = keyFor(plugin);
+                String pluginKey = keyForElement(plugin);
                 if (!reactorKeys.contains(pluginKey) && resolvedItems.containsKey(pluginKey)) {
                     Resolved resolved = resolvedItems.get(pluginKey);
 
@@ -630,7 +627,7 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
         Element plugins = build.getChild(PLUGINS, NAMESPACE);
         if (plugins != null) {
             for (Element plugin : plugins.getChildren()) {
-                String pluginKey = keyFor(plugin);
+                String pluginKey = keyForElement(plugin);
                 if ("io.repaint.maven:tiles-maven-plugin".equals(pluginKey)) {
                     Element configuration = plugin.getChild(CONFIGURATION, NAMESPACE);
                     if (configuration != null) {
@@ -664,7 +661,7 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
         Element properties = projectElem.getChild(PROPERTIES, NAMESPACE);
         if (properties != null) {
             for (Element property : properties.getChildren()) {
-                String depKey = keyFor(resolvedItems, property);
+                String depKey = keyForProperty(resolvedItems, property);
                 if (!reactorKeys.contains(depKey) && resolvedItems.containsKey(depKey)) {
                     Resolved resolved = resolvedItems.get(depKey);
                     property.setText(resolved.version());
@@ -680,7 +677,7 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
             Element annotationProcessorPaths = configuration.getChild(ANNOTATION_PROCESSOR_PATHS, NAMESPACE);
             if (annotationProcessorPaths != null) {
                 for (Element path : annotationProcessorPaths.getChildren("path", NAMESPACE)) {
-                    String depKey = keyFor(path);
+                    String depKey = keyForElement(path);
                     if (!reactorKeys.contains(depKey) && resolvedItems.containsKey(depKey)) {
                         Resolved resolved = resolvedItems.get(depKey);
 
@@ -699,7 +696,7 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
         Element dependencies = projectElem.getChild(DEPENDENCIES, NAMESPACE);
         if (dependencies != null) {
             for (Element dependency : dependencies.getChildren()) {
-                String depKey = keyFor(dependency);
+                String depKey = keyForElement(dependency);
                 if (!reactorKeys.contains(depKey) && resolvedItems.containsKey(depKey)) {
                     Resolved resolved = resolvedItems.get(depKey);
 
@@ -729,11 +726,12 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
                                     Element exclusions = new Element(EXCLUSIONS, NAMESPACE);
 
                                     for (String exclusionSpec : this.testExclusions) {
-                                        String[] parts = exclusionSpec.split(":");
+                                        ArtifactGroup group = parseOrThrow(exclusionSpec);
 
                                         Element exclusion = new Element(EXCLUSION, NAMESPACE);
-                                        exclusion.addContent(new Element(GROUP_ID, NAMESPACE).setText(parts[0]));
-                                        exclusion.addContent(new Element(ARTIFACT_ID, NAMESPACE).setText(parts[1]));
+                                        exclusion.addContent(new Element(GROUP_ID, NAMESPACE).setText(group.groupId()));
+                                        exclusion.addContent(
+                                                new Element(ARTIFACT_ID, NAMESPACE).setText(group.artifactId()));
                                         exclusions.addContent(exclusion);
                                     }
                                     dependency.addContent(exclusions);
@@ -749,8 +747,8 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
     private Predicate<String> testExlusionsPredicate() {
         Predicate<String> pred = s -> false;
         for (String exclusionSpec : this.testExclusions) {
-            String[] parts = exclusionSpec.split(":");
-            pred = pred.or(convertGlobToRegex(keyFor(parts[0], parts[1])).asPredicate());
+            String key = parseOrThrow(exclusionSpec).key();
+            pred = pred.or(convertGlobToRegex(key).asPredicate());
         }
         return pred;
     }
@@ -772,20 +770,14 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
 
     private Set<String> resolveReactorKeys() {
         // get keys for projects in the reactor so that we can skip re-resolving them
-        return mavenSession.getAllProjects().stream()
-                .map(project -> keyFor(project.getGroupId(), project.getArtifactId()))
-                .collect(Collectors.toSet());
+        return mavenSession.getAllProjects().stream().map(ArtifactGroup::keyFor).collect(toSet());
     }
 
-    private String keyFor(Element dependency) {
+    private String keyForElement(Element dependency) {
         return keyFor(dependency.getChildText(GROUP_ID, NAMESPACE), dependency.getChildText(ARTIFACT_ID, NAMESPACE));
     }
 
-    private String keyFor(String groupId, String artifactId) {
-        return KEY_FORMAT.formatted(groupId, artifactId);
-    }
-
-    private String keyFor(Map<String, Resolved> resolvedItems, Element property) {
+    private String keyForProperty(Map<String, Resolved> resolvedItems, Element property) {
         String name = property.getName();
         for (Resolved resolved : resolvedItems.values()) {
             if (name.equals(resolved.propertyName())) {

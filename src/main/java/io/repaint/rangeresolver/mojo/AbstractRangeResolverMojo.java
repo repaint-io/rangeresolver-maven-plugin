@@ -45,8 +45,6 @@ public abstract class AbstractRangeResolverMojo extends AbstractMojo {
 
     public static final String WILDCARD = "*";
 
-    public static final String KEY_FORMAT = "%s:%s";
-
     @Inject
     ScmManager scmManager;
 
@@ -217,10 +215,6 @@ public abstract class AbstractRangeResolverMojo extends AbstractMojo {
 
     protected String gav(MavenProject mavenProject) {
         return GAV_FORMAT.formatted(mavenProject.getGroupId(), mavenProject.getArtifactId(), mavenProject.getVersion());
-    }
-
-    protected String key(MavenProject mavenProject) {
-        return KEY_FORMAT.formatted(mavenProject.getGroupId(), mavenProject.getArtifactId());
     }
 
     protected String getSourceReference(MavenSession session) {
