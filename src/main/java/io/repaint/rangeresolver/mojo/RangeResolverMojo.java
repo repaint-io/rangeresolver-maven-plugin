@@ -39,7 +39,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import javax.inject.Inject;
 
@@ -332,21 +331,11 @@ public class RangeResolverMojo extends AbstractRangeResolverMojo {
     }
 
     private Set<File> findPomFiles(File baseDir) throws IOException {
-        try (Stream<Path> stream = Files.find(baseDir.toPath(), 10, (path, attr) -> {
-            String name = path.toFile().getName();
-            return ("pom.xml".equals(name) || "tile.xml".equals(name)) && attr.isRegularFile();
-        })) {
-            return stream.map(Path::toFile).collect(toSet());
-        }
+        return ProjectFiles.findFiles(baseDir, name -> "pom.xml".equals(name) || "tile.xml".equals(name));
     }
 
     private Set<File> findDockerFiles(File baseDir) throws IOException {
-        try (Stream<Path> stream = Files.find(baseDir.toPath(), 10, (path, attr) -> {
-            String name = path.toFile().getName();
-            return name.startsWith("Dockerfile") && !name.endsWith(".orig") && attr.isRegularFile();
-        })) {
-            return stream.map(Path::toFile).collect(toSet());
-        }
+        return ProjectFiles.findFiles(baseDir, name -> name.startsWith("Dockerfile") && !name.endsWith(".orig"));
     }
 
     private Predicate<Resolved> buildMavenArtifactPredicate() {
