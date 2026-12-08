@@ -77,7 +77,7 @@
     <dependency>
       <groupId>io.repaint</groupId>
       <artifactId>io.repaint.rangeresolver</artifactId>
-      <version>1.2.2</version>
+      <version>1.2.3</version>
       <exclusions />
     </dependency>
     <dependency>
@@ -344,7 +344,7 @@
         <extensions>true</extensions>
         <configuration>
           <tiles>
-            <tile>io.repaint:io.repaint.tiles.enforcement:[1.0.5]</tile>
+            <tile>io.repaint:io.repaint.tiles.enforcement:[1.0.6]</tile>
           </tiles>
         </configuration>
       </plugin>
