@@ -1,84 +1,82 @@
 package io.repaint.rangeresolver.mojo;
 
-import com.google.common.collect.HashMultimap;
-
-import dev.zazr.collection.HashSet;
-import dev.zazr.collection.List;
-
-import io.repaint.rangeresolver.api.Bound;
-import io.repaint.rangeresolver.api.Range;
 import io.repaint.rangeresolver.api.RangeResolver;
-import io.repaint.rangeresolver.api.ResolutionResult;
-import io.repaint.rangeresolver.api.Resolve;
-import io.repaint.rangeresolver.api.ResolveType;
-import io.repaint.rangeresolver.api.Resolved;
-import io.repaint.rangeresolver.api.ResolvedType;
-import io.repaint.rangeresolver.lang.RangeResolverVisitor;
 
 import org.junit.jupiter.api.Test;
 
-import static dev.zazr.control.Option.none;
+import java.io.IOException;
+import java.io.Reader;
+import java.io.UncheckedIOException;
 
-import static io.repaint.rangeresolver.api.ArtifactType.MAVEN;
+import static io.repaint.rangeresolver.lang.RangeResolverProcessor.parseRangeResolver;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 class UpdateLowerMojoTest {
 
     @Test
-    void raisesLowerBoundsOfResolveAndDeprecateButNotBlacklist() {
-        Resolve resolve = resolve("com.example:resolved", ResolveType.RESOLVE);
-        Resolve deprecate = resolve("com.example:deprecated", ResolveType.DEPRECATE);
-        Resolve blacklist = resolve("com.example:blacklisted", ResolveType.BLACKLIST);
+    void raisesLowerBoundsToRecordedVersions() {
+        RangeResolver updated = UpdateLowerMojo.updateLowerBounds(parse(
+                "resolve highest com.example:resolved:[1.0.0,2.0.0);",
+                "resolve highest com.example:locked:[1.0.0,2.0.0);",
+                "deprecate highest com.example:deprecated:[1.0.0,2.0.0);",
+                "resolve highest com.example:unrecorded:[1.0.0,2.0.0);",
+                "resolved com.example:resolved:1.2.0;",
+                "locked com.example:locked:1.3.0;",
+                "deprecated com.example:deprecated:1.4.0;"));
 
-        RangeResolver rangeResolver = RangeResolver.of(
-                HashMultimap.create(),
-                List.empty(),
-                HashSet.empty(),
-                HashSet.empty(),
-                List.of(resolve, deprecate, blacklist),
-                List.empty(),
-                List.empty(),
-                List.empty(),
-                List.empty(),
-                List.empty());
-
-        ResolutionResult result = ResolutionResult.of(
-                List.empty(),
-                List.empty(),
-                List.of(resolved("com.example:blacklisted", ResolvedType.BLACKLISTED)),
-                List.of(resolved("com.example:deprecated", ResolvedType.DEPRECATED)),
-                List.of(resolved("com.example:resolved", ResolvedType.RESOLVED)),
-                List.empty());
-
-        RangeResolver updated = UpdateLowerMojo.updateLowerBounds(rangeResolver, result);
-
-        assertThat(updated.resolves().map(r -> r.key() + ":" + r.range().asVersionRange()))
-                .containsExactly(
+        assertThat(ranges(updated))
+                .containsExactlyInAnyOrder(
                         "com.example:resolved:[1.2.0,2.0.0)",
-                        "com.example:deprecated:[1.2.0,2.0.0)",
-                        "com.example:blacklisted:[1.0.0,2.0.0)");
+                        "com.example:locked:[1.3.0,2.0.0)",
+                        "com.example:deprecated:[1.4.0,2.0.0)",
+                        "com.example:unrecorded:[1.0.0,2.0.0)");
     }
 
-    private static Resolve resolve(String key, ResolveType type) {
-        String[] parts = key.split(":");
-        return Resolve.of(
-                "",
-                parts[0],
-                parts[1],
-                "",
-                "jar",
-                Bound.HIGHEST,
-                Range.excludingUpper("1.0.0", "2.0.0"),
-                type,
-                RangeResolverVisitor.FILTER_SNAPSHOTS,
-                "",
-                "default");
+    @Test
+    void blacklistSharingAnArtifactWithAResolveIsLeftAlone() {
+        RangeResolver updated = UpdateLowerMojo.updateLowerBounds(parse(
+                "resolve highest com.example:a:[1.0.0,2.0.0);",
+                "blacklist highest com.example:a:[1.0.0,1.1.0);",
+                "locked com.example:a:1.2.0;"));
+
+        assertThat(updated.resolves().map(r -> r.range().asVersionRange()).asJava())
+                .containsExactlyInAnyOrder("[1.2.0,2.0.0)", "[1.0.0,1.1.0)");
     }
 
-    private static Resolved resolved(String key, ResolvedType type) {
-        String[] parts = key.split(":");
-        return Resolved.of(
-                "", MAVEN, parts[0], parts[1], "1.2.0", none(), "", Range.excludingUpper("1.0.0", "1.2.0"), type);
+    @Test
+    void resolvedRecordTakesPrecedenceOverLocked() {
+        RangeResolver updated = UpdateLowerMojo.updateLowerBounds(parse(
+                "resolve highest com.example:a:[1.0.0,2.0.0);",
+                "locked com.example:a:1.2.0;",
+                "resolved com.example:a:1.5.0;"));
+
+        assertThat(ranges(updated)).containsExactly("com.example:a:[1.5.0,2.0.0)");
+    }
+
+    @Test
+    void aRecordOutsideTheRangeNamesTheArtifact() {
+        RangeResolver rangeResolver =
+                parse("resolve highest com.example:a:[1.0.0,1.1.0);", "locked com.example:a:1.2.0;");
+
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> UpdateLowerMojo.updateLowerBounds(rangeResolver))
+                .withMessageStartingWith("Unable to resolve: com.example:a");
+    }
+
+    private static java.util.List<String> ranges(RangeResolver rangeResolver) {
+        return rangeResolver
+                .resolves()
+                .map(r -> r.key() + ":" + r.range().asVersionRange())
+                .asJava();
+    }
+
+    private static RangeResolver parse(String... statements) {
+        try {
+            return parseRangeResolver("test.deps", Reader.of(String.join("\n", statements)), "", "");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 }
