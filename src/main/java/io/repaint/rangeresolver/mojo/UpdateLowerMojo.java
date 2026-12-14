@@ -1,7 +1,5 @@
 package io.repaint.rangeresolver.mojo;
 
-import dev.zazr.collection.List;
-
 import io.repaint.rangeresolver.api.RangeResolver;
 import io.repaint.rangeresolver.api.ResolutionResult;
 import io.repaint.rangeresolver.api.Resolve;
@@ -18,6 +16,8 @@ import org.eclipse.aether.RepositorySystemSession;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import javax.inject.Inject;
 
@@ -61,13 +61,7 @@ public class UpdateLowerMojo extends AbstractRangeResolverMojo {
                     ResolutionResult resolutionResult =
                             repositoryResolver.resolveRanges(rangeResolver, resolutionSource, resolutionSource);
 
-                    Map<String, Resolved> resolvedThings =
-                            resolutionResult.resolved().collect(Resolved.collectByKey);
-
-                    List<Resolve> updatedLowerBoundResolves =
-                            rangeResolver.resolves().map(res -> resolveLowerBound(resolvedThings, res));
-
-                    RangeResolver updated = rangeResolver.withResolves(updatedLowerBoundResolves);
+                    RangeResolver updated = updateLowerBounds(rangeResolver, resolutionResult);
 
                     writeRangeResolveSource(updated, Files.newBufferedWriter(deps.toPath(), UTF_8));
                     commitChangesToDependencies("Updated lower bounds of ranges.", deps);
@@ -80,7 +74,20 @@ public class UpdateLowerMojo extends AbstractRangeResolverMojo {
         }
     }
 
-    private Resolve resolveLowerBound(Map<String, Resolved> resolvedThings, Resolve res) {
+    /// Raises the lower bound of each `resolve`, `override` and `deprecate` statement to the version it resolved to.
+    /// `blacklist` statements are left alone, as raising their lower bound would stop older versions being blacklisted.
+    static RangeResolver updateLowerBounds(RangeResolver rangeResolver, ResolutionResult resolutionResult) {
+        var resolvedThings = resolutionResult
+                .resolved()
+                .appendAll(resolutionResult.deprecated())
+                .collect(Collectors.toMap(Resolved::key, Function.identity(), (first, second) -> first));
+
+        var updatedLowerBoundResolves = rangeResolver.resolves().map(res -> resolveLowerBound(resolvedThings, res));
+
+        return rangeResolver.withResolves(updatedLowerBoundResolves);
+    }
+
+    private static Resolve resolveLowerBound(Map<String, Resolved> resolvedThings, Resolve res) {
         if (resolvedThings.containsKey(res.key())) {
             return updateLowerBound(
                     res, resolvedThings.get(res.key()).constrainedRange().upper());
@@ -89,7 +96,7 @@ public class UpdateLowerMojo extends AbstractRangeResolverMojo {
         }
     }
 
-    private Resolve updateLowerBound(Resolve res, String version) {
+    private static Resolve updateLowerBound(Resolve res, String version) {
         try {
             return res.withRange(res.range().withLower(version));
         } catch (IllegalArgumentException e) {
